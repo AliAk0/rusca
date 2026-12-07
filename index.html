@@ -210,8 +210,8 @@ header{position:sticky;top:0;z-index:40;background:var(--bg);display:flex;align-
   <div class="hubsec">Müfredat</div>
   <button class="hitem" onclick="nav('map')"><span class="hic">🚇</span><span class="htx"><b>Hat Haritası</b><span id="hiMap">Bloklar ve bölümler</span></span><span class="harr">›</span></button>
   <div class="hubsec">Antrenman</div>
-  <button class="hitem" onclick="nav('cards')"><span class="hic">📇</span><span class="htx"><b>Kelime Kartları</b><span>SRS aralıklı tekrar</span></span><span class="hbadge" id="hiCards"></span><span class="harr">›</span></button>
-  <button class="hitem" onclick="nav('listen')"><span class="hic">🔊</span><span class="htx"><b>Dinleme</b><span>Dinle-tekrar · dikte · shadowing</span></span><span class="harr">›</span></button>
+  <button class="hitem" onclick="nav('cards')"><span class="hic">📇</span><span class="htx"><b>Kelime Kartları</b><span id="hiCardSub">SRS aralıklı tekrar</span></span><span class="hbadge" id="hiCards"></span><span class="harr">›</span></button>
+  <button class="hitem" onclick="nav('listen')"><span class="hic">🔊</span><span class="htx"><b>Dinleme</b><span>Pasif · dinle-tekrar · dikte · shadowing</span></span><span class="harr">›</span></button>
   <button class="hitem" onclick="nav('read')"><span class="hic">🔤</span><span class="htx"><b>Kiril Okuma</b><span>Okunuşsuz okuma pratiği</span></span><span class="harr">›</span></button>
   <button class="hitem" onclick="nav('write')"><span class="hic">⌨️</span><span class="htx"><b>Kiril Yazma</b><span id="hiWrite">Klavyeyle harf harf yaz</span></span><span class="harr">›</span></button>
   <button class="hitem" onclick="nav('sprint')"><span class="hic">⚡</span><span class="htx"><b>Sprint</b><span>Çeviri · hata avı · cümle kurma</span></span><span class="harr">›</span></button>
@@ -238,6 +238,7 @@ header{position:sticky;top:0;z-index:40;background:var(--bg);display:flex;align-
     <button class="btn" id="mListenRep">Dinle & Tekrar Et</button>
     <button class="btn" id="mListenDic">Dikte</button>
     <button class="btn" id="mShadow">🗣️ Shadowing</button>
+    <button class="btn gold" id="mPassive">🎧 Pasif Dinleme</button>
     <label class="muted" style="margin-left:auto"><input type="checkbox" id="slowTts"> 🐢 yavaş</label>
   </div>
   <div id="listenArea"></div>
@@ -302,7 +303,7 @@ header{position:sticky;top:0;z-index:40;background:var(--bg);display:flex;align-
   <div id="statsArea"></div>
 </section>
 
-<footer>Русская Станция • 8 blok / 40 bölüm • A1 → B1+ • günlük hedef + SRS + Kiril yazma • konuşma pratiği için Claude'a dön</footer>
+<footer>Русская Станция • 8 blok / 40 bölüm • A1 → B1+ • SRS + öğrenildi arşivi + pasif dinleme • konuşma pratiği için Claude'a dön</footer>
 </div>
 
 <div class="tabbar" id="tabbar">
@@ -633,26 +634,62 @@ function defState(){
 }
 function newDay(){return{date:today(),sec:0,cards:0,drill:0,listen:0,podcast:0,write:0,exer:0}}
 const hasClaudeStore=typeof window.storage!=='undefined'&&window.storage&&typeof window.storage.get==='function';
+const BAK1=KEY+'_bak1', BAK2=KEY+'_bak2';
+function readRaw(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function parseOK(s){try{const o=JSON.parse(s);return(o&&o.blocks&&o.bolums)?o:null}catch(e){return null}}
+let loadWarn='';
 async function load(){
-  try{
-    if(hasClaudeStore){const r=await window.storage.get(KEY);S=r&&r.value?JSON.parse(r.value):defState();}
-    else{const r=localStorage.getItem(KEY);S=r?JSON.parse(r):defState();}
-  }catch(e){S=defState();}
+  let raw=null;
+  try{ if(hasClaudeStore){const r=await window.storage.get(KEY);raw=r&&r.value?r.value:null} }catch(e){}
+  if(!raw)raw=readRaw(KEY);
+  S=parseOK(raw);
+  if(!S){                                    /* ana kayıt yok veya bozuk → yedeklere bak */
+    const b1=parseOK(readRaw(BAK1)), b2=parseOK(readRaw(BAK2));
+    if(b1||b2){S=b1||b2;loadWarn='Ana kayıt okunamadı, yedekten geri yüklendi.'}
+    else if(raw){S=defState();loadWarn='Kayıt bozuk görünüyor ve yedek yok — sıfırdan başlatıldı.'}
+    else S=defState();
+  }
   if(!S.sentBoxes)S.sentBoxes={};
   if(!S.history)S.history=[];
   if(!S.notes)S.notes=[];
   if(!S.goalMin)S.goalMin=10;
   if(!S.daily)S.daily=newDay();
-  [7,8].forEach(b=>{if(!S.blocks[b])S.blocks[b]={unlocked:false,exam:false}});
+  if(!S.badges)S.badges=[];
+  if(S.autoSpeak===undefined)S.autoSpeak=true;
+  if(!S.blocks)S.blocks={};
+  C.blocks.forEach(b=>{if(!S.blocks[b.id])S.blocks[b.id]={unlocked:b.id===1,exam:false}});
+  if(!S.bolums)S.bolums={};
+  /* sağlam kaydı yedekle (zincirleme: bak1 → bak2) */
+  if(raw&&parseOK(raw)){try{const prev=readRaw(BAK1);if(prev&&prev!==raw)localStorage.setItem(BAK2,prev);localStorage.setItem(BAK1,raw)}catch(e){}}
   rollDay();touchStreak();render();startTimer();startNagLoop();
+  if(loadWarn)setTimeout(()=>{const n=$('nagArea');if(n)n.innerHTML=`<div class="nag"><b>⚠️ ${loadWarn}</b></div>`+n.innerHTML},300);
 }
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(async()=>{
-  try{
-    if(hasClaudeStore){await window.storage.set(KEY,JSON.stringify(S));}
-    else{localStorage.setItem(KEY,JSON.stringify(S));}
-  }catch(e){console.error('kayıt hatası',e)}
+  const js=JSON.stringify(S);
+  try{localStorage.setItem(KEY,js)}catch(e){console.error('kayıt hatası',e)}
+  try{if(hasClaudeStore)await window.storage.set(KEY,js)}catch(e){}
 },400);}
+/* --- dışa / içe aktarma --- */
+window.exportData=function(){
+  const js=JSON.stringify(S);
+  const blob=new Blob([js],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=`rusca-yedek-${today()}.json`;
+  document.body.appendChild(a);a.click();a.remove();
+  try{navigator.clipboard.writeText(js)}catch(e){}
+  alert('Yedek indirildi ve panoya kopyalandı.\nYeni sürüme geçerken "Yedek Yükle" ile geri alırsın.');
+};
+window.importData=function(){
+  const t=prompt('Yedek kodunu yapıştır (rusca-yedek-....json içeriği):');
+  if(!t)return;
+  const o=parseOK(t.trim());
+  if(!o){alert('Bu geçerli bir yedek değil — kod eksik kopyalanmış olabilir.');return}
+  if(!confirm('Mevcut ilerleme bu yedekle değiştirilecek. Devam?'))return;
+  try{localStorage.setItem(BAK1,JSON.stringify(S))}catch(e){}
+  S=o;save();alert('Yedek yüklendi.');location.reload();
+};
 function touchStreak(){
   const t=today(),l=S.streak.last;
   if(l===t)return;
@@ -708,7 +745,7 @@ function tasksToday(){
     {k:'sec',ok:S.daily.sec>=goalSec(),lbl:`${S.goalMin} dakika çalış`,sub:`${Math.floor(S.daily.sec/60)} dk ${S.daily.sec%60} sn tamamlandı`},
     {k:'cards',ok:S.daily.cards>0&&due===0,lbl:'Günün kartlarını bitir',sub:due?`${due} kart kaldı`:'bugünlük tamam ✓',go:'cards'},
     {k:'drill',ok:act===0||S.daily.drill>0,lbl:'Hata drilli yap',sub:act?`${act} aktif hata`:'liste temiz ✓',go:'errors'},
-    {k:'listen',ok:S.daily.listen>0,lbl:'Bir dinleme turu',sub:S.daily.listen?`${S.daily.listen} tur ✓`:'dinle-tekrar / shadowing',go:'listen'},
+    {k:'listen',ok:S.daily.listen>0,lbl:'Bir dinleme turu',sub:S.daily.listen?`${S.daily.listen} tur ✓`:'pasif dinleme / shadowing',go:'listen'},
     {k:'podcast',ok:S.daily.podcast>=15,lbl:'15 dk podcast / video',sub:S.daily.podcast?`${S.daily.podcast} dk kaydedildi`:'Russian with Max, Comprehensible Russian'}
   ];
 }
@@ -889,6 +926,7 @@ document.querySelectorAll('.tabbar button').forEach(b=>b.onclick=()=>{
 });
 function nav(r){
   if(!ROUTES[r])r='home';
+  if(typeof stopPassive==='function'&&r!=='listen')stopPassive();
   CUR=r;const def=ROUTES[r];
   TAB_LAST[def.tab]=r;
   document.querySelectorAll('section').forEach(x=>x.classList.toggle('show',x.id===r));
@@ -943,10 +981,12 @@ function renderHome(){
     <div class="prog" style="margin-top:8px"><i style="width:${doneN/curBlk.bolums.length*100}%"></i></div>
     <div class="row"><span class="muted grow" style="font-size:.82rem">Bu blokta ${doneN}/${curBlk.bolums.length} bölüm</span>
     <span class="muted" style="font-size:.82rem">Toplam ${totalDone}/40</span></div>`;
-  updateBadges();
+  updateBadges();checkBadges();
 }
 function renderStudyHub(){
   const totalDone=doneBolums().length;
+  const lr=cardPool().filter(({w})=>isLearned(w[0])).length;
+  if($('hiCardSub'))$('hiCardSub').textContent=lr?`${lr} kelime öğrenildi · SRS tekrar`:'SRS aralıklı tekrar';
   if($('hiMap'))$('hiMap').textContent=`${totalDone}/40 bölüm tamamlandı`;
   if($('hiWrite'))$('hiWrite').textContent=S.daily.write?`bugün ${S.daily.write} doğru yazım`:'Klavyeyle harf harf yaz';
   updateBadges();
@@ -1228,7 +1268,10 @@ function runQuiz(container,qs,cfg){
 }
 
 /* ==================== FLASHCARDS (SRS) ==================== */
+const IVL=[0,1,3,7,14,30,90];           /* kutu 1..7 — kutu 7 = öğrenildi */
+const LEARNED_BOX=7;
 function cardPool(){return allVocab(doneBolums())}
+function isLearned(ru){const b=S.boxes[ru];return b&&b.box>=LEARNED_BOX}
 function dueCards(){
   const t=today();
   return cardPool().filter(({w})=>{
@@ -1237,33 +1280,95 @@ function dueCards(){
     return b.due<=t;
   });
 }
+function gradeCard(ru,g){                /* g: 0 bilemedim · 1 zor · 2 kolay · 3 biliyorum */
+  const cur=S.boxes[ru]||{box:1};
+  let box;
+  if(g===0)box=1;
+  else if(g===1)box=cur.box;
+  else if(g===2)box=Math.min(LEARNED_BOX,cur.box+2);   /* kolay → 2 kutu atla */
+  else box=LEARNED_BOX;                                 /* biliyorum → direkt öğrenildi */
+  const add=IVL[box-1]??90;
+  const d=new Date();d.setDate(d.getDate()+(g===0?0:add));
+  S.boxes[ru]={box,due:d.toISOString().slice(0,10)};
+  return {from:cur.box,to:box};
+}
 function startCards(){
   const due=shuffle(dueCards());
-  $('cardMeta').textContent=`Havuz: ${cardPool().length} kelime • Bugün: ${due.length} kart`;
-  if(!due.length){$('cardArea').innerHTML='<div class="card" style="text-align:center">🎉 Bugünlük kartlar bitti!<br><span class="muted">Yarın yenileri gelir.</span></div>';return}
-  let i=0;
+  const learned=cardPool().filter(({w})=>isLearned(w[0])).length;
+  $('cardMeta').innerHTML=`Havuz: ${cardPool().length} kelime • Bugün: ${due.length} kart • <span style="color:var(--ok)">Öğrenildi: ${learned}</span>`;
+  if(!due.length){$('cardArea').innerHTML=`<div class="card" style="text-align:center">🎉 Bugünlük kartlar bitti!<br><span class="muted">Yarın yenileri gelir.</span>
+    <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" onclick="bulkKnown()">✓ Bildiklerimi İşaretle</button></div></div>`;return}
+  let i=0,up=0,lrn=0;
   function show(){
-    if(i>=due.length){$('cardArea').innerHTML='<div class="card" style="text-align:center">✅ Seans bitti!</div>';touchStreak();$('stCount').textContent=S.streak.count;return}
-    const {w}=due[i];let flipped=false;
+    if(i>=due.length){
+      $('cardArea').innerHTML=`<div class="card" style="text-align:center">✅ Seans bitti!
+        <div style="margin-top:10px;font-size:.9rem">${up?`🔼 <b style="color:var(--brass)">${up}</b> kelime seviye atladı<br>`:''}${lrn?`🎓 <b style="color:var(--ok)">${lrn}</b> kelime öğrenildi listesine geçti`:''}</div>
+        <div class="row" style="justify-content:center;margin-top:12px"><button class="btn" onclick="bulkKnown()">✓ Bildiklerimi İşaretle</button></div></div>`;
+      touchStreak();$('stCount').textContent=S.streak.count;renderHome();return}
+    const {w}=due[i];
+    const bx=(S.boxes[w[0]]||{box:1}).box;
     $('cardArea').innerHTML=`<div class="prog"><i style="width:${i/due.length*100}%"></i></div>
+    <div class="row" style="margin-bottom:6px"><span class="tag grow">kutu ${bx}/7 · ${i+1}/${due.length}</span>
+      <label class="muted" style="font-size:.74rem"><input type="checkbox" id="autoSp" ${S.autoSpeak?'checked':''}> 🔊 otomatik</label></div>
     <div class="fcard" id="fc"><div class="big">${w[0]}</div><div class="tl">${w[1]}</div><div class="tr" id="fcTr" style="visibility:hidden">${w[2]}</div>
     <button class="btn ghost" onclick="event.stopPropagation();speak('${w[0].replace(/'/g,"\\'")}')">🔊</button></div>
     <p class="muted" style="text-align:center;margin:8px 0">karta dokun → anlamı gör</p>
-    <div class="row" id="fcBtns" style="justify-content:center;visibility:hidden">
-      <button class="btn bad" data-g="0">Bilemedim</button><button class="btn" data-g="1">Zor</button><button class="btn ok" data-g="2">Kolay</button>
+    <div id="fcBtns" style="visibility:hidden">
+      <div class="row" style="justify-content:center">
+        <button class="btn bad" data-g="0">Bilemedim</button><button class="btn" data-g="1">Zor</button><button class="btn ok" data-g="2">Kolay</button>
+      </div>
+      <div class="row" style="justify-content:center;margin-top:7px">
+        <button class="btn" data-g="3" style="border-color:var(--ok);color:var(--ok)">✓ Biliyorum — 3 ay uyusun</button>
+      </div>
     </div>`;
-    $('fc').onclick=()=>{flipped=true;$('fcTr').style.visibility='visible';$('fcBtns').style.visibility='visible'};
+    $('autoSp').onchange=e=>{S.autoSpeak=e.target.checked;save()};
+    if(S.autoSpeak)speak(w[0]);
+    $('fc').onclick=()=>{$('fcTr').style.visibility='visible';$('fcBtns').style.visibility='visible'};
     document.querySelectorAll('#fcBtns .btn').forEach(b=>b.onclick=()=>{
-      const g=+b.dataset.g;const cur=S.boxes[w[0]]||{box:1};
-      let box=g===0?1:g===1?cur.box:Math.min(6,cur.box+1);
-      const add=[0,1,3,7,14,30][box-1]??30;
-      const d=new Date();d.setDate(d.getDate()+(g===0?0:add));
-      S.boxes[w[0]]={box,due:d.toISOString().slice(0,10)};S.daily.cards++;save();
+      const g=+b.dataset.g;
+      const r=gradeCard(w[0],g);
+      if(r.to>r.from)up++;
+      if(r.to>=LEARNED_BOX&&r.from<LEARNED_BOX)lrn++;
+      S.daily.cards++;save();
       i++;show();
     });
   }
   show();
 }
+/* ---- Toplu ön eleme ---- */
+window.bulkKnown=function(){
+  const pool=cardPool().filter(({w})=>!isLearned(w[0]));
+  if(!pool.length){$('cardArea').innerHTML='<div class="card" style="text-align:center">Hepsi zaten öğrenildi listesinde 🎉</div>';return}
+  const sel=new Set();
+  let h=`<div class="card"><b>✓ Bildiklerimi İşaretle</b>
+    <p class="muted" style="font-size:.82rem;margin:4px 0 10px">Kesin bildiklerine dokun — <b>tek seferde</b> öğrenildi listesine geçer, 3 ay boyunca karşına çıkmaz.</p>
+    <div class="row" style="margin-bottom:8px">
+      <button class="btn gold grow" id="bkSave">Seçilenleri İşaretle (<span id="bkN">0</span>)</button>
+      <button class="btn ghost" onclick="startCards()">Vazgeç</button></div>
+    <div id="bkList"></div></div>`;
+  $('cardArea').innerHTML=h;
+  const list=$('bkList');
+  pool.forEach(({w})=>{
+    const b=document.createElement('button');
+    b.className='opt';b.style.margin='4px 0';b.style.fontSize='.88rem';
+    b.innerHTML=`<b>${w[0]}</b> <span class="muted" style="font-size:.78rem">${w[1]}</span> — <span style="color:var(--brass)">${w[2]}</span>`;
+    b.onclick=()=>{
+      if(sel.has(w[0])){sel.delete(w[0]);b.classList.remove('right')}
+      else{sel.add(w[0]);b.classList.add('right')}
+      $('bkN').textContent=sel.size;
+    };
+    list.appendChild(b);
+  });
+  $('bkSave').onclick=()=>{
+    if(!sel.size)return;
+    sel.forEach(ru=>gradeCard(ru,3));
+    save();
+    $('cardArea').innerHTML=`<div class="card" style="text-align:center">🎓 <b>${sel.size}</b> kelime öğrenildi listesine geçti.<br>
+      <span class="muted">3 ay sonra tek bir denetim sorusu olarak dönecekler.</span>
+      <div class="row" style="justify-content:center;margin-top:12px"><button class="btn gold" onclick="startCards()">Kartlara Dön</button></div></div>`;
+    renderHome();
+  };
+};
 
 /* ==================== LISTEN ==================== */
 $('mListenRep').onclick=()=>listenRepeat();
@@ -1577,6 +1682,108 @@ function shadowing(){
   show();
 }
 
+
+
+/* ==================== ROZETLER ==================== */
+const BADGES=[
+ {id:'s3',ic:'🔥',t:'3 Gün Üst Üste',chk:S=>S.streak.count>=3},
+ {id:'s7',ic:'⚡',t:'1 Hafta Seri',chk:S=>S.streak.count>=7},
+ {id:'s30',ic:'🏆',t:'30 Gün Seri',chk:S=>S.streak.count>=30},
+ {id:'l25',ic:'🎓',t:'25 Kelime Öğrenildi',chk:()=>cardPool().filter(({w})=>isLearned(w[0])).length>=25},
+ {id:'l100',ic:'📖',t:'100 Kelime Öğrenildi',chk:()=>cardPool().filter(({w})=>isLearned(w[0])).length>=100},
+ {id:'b1',ic:'🚇',t:'İlk Blok Bitti',chk:S=>Object.values(S.blocks).filter(b=>b.exam).length>=1},
+ {id:'b4',ic:'🗺️',t:'4 Blok Bitti',chk:S=>Object.values(S.blocks).filter(b=>b.exam).length>=4},
+ {id:'t300',ic:'⏱️',t:'5 Saat Çalışma',chk:S=>[...S.history,S.daily].reduce((a,d)=>a+d.sec,0)>=18000},
+ {id:'p60',ic:'🎧',t:'60 dk Dinleme',chk:S=>[...S.history,S.daily].reduce((a,d)=>a+(d.podcast||0),0)>=60},
+ {id:'w50',ic:'⌨️',t:'50 Doğru Kiril Yazım',chk:S=>[...S.history,S.daily].reduce((a,d)=>a+(d.write||0),0)>=50}
+];
+function checkBadges(){
+  if(!S.badges)S.badges=[];
+  const fresh=[];
+  BADGES.forEach(b=>{ if(!S.badges.includes(b.id)){ let ok=false; try{ok=b.chk(S)}catch(e){} if(ok){S.badges.push(b.id);fresh.push(b)} } });
+  if(fresh.length){save();showBadgeToast(fresh)}
+}
+function showBadgeToast(list){
+  const d=document.createElement('div');
+  d.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:90;background:var(--panel);border:2px solid var(--brass);border-radius:14px;padding:12px 18px;box-shadow:0 6px 22px rgba(0,0,0,.5);text-align:center;max-width:90%';
+  d.innerHTML=list.map(b=>`<div style="font-size:1.6rem">${b.ic}</div><b style="color:var(--brass);font-size:.92rem">Rozet kazandın: ${b.t}</b>`).join('<hr style="border:none;border-top:1px solid var(--line);margin:8px 0">');
+  document.body.appendChild(d);
+  setTimeout(()=>{d.style.transition='opacity .5s';d.style.opacity='0';setTimeout(()=>d.remove(),600)},3600);
+}
+
+/* ==================== PASİF DİNLEME (eller serbest) ==================== */
+let PASV={on:false,i:0,list:[],timer:null};
+$('mPassive').onclick=()=>passiveSetup();
+function passiveSetup(){
+  $('listenArea').innerHTML=`<div class="card">
+    <b>🎧 Pasif Dinleme</b>
+    <p class="muted" style="font-size:.83rem;margin:4px 0 10px">Eller serbest. Rusça → kısa boşluk → Türkçe, arka arkaya çalar. Yolda, yürürken, bulaşık yıkarken dinle. Ekranı kapatma — tarayıcı sesi durdurur.</p>
+    <div class="row">
+      <button class="btn" data-p="v">Kelimeler</button>
+      <button class="btn" data-p="s">Cümleler</button>
+      <button class="btn gold" data-p="m">Karışık</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label class="muted" style="font-size:.78rem"><input type="checkbox" id="pvTr" checked> Türkçesini de oku</label>
+      <label class="muted" style="font-size:.78rem;margin-left:auto"><input type="checkbox" id="pvSlow"> 🐢 yavaş</label>
+    </div>
+    <div id="pvArea" style="margin-top:12px"></div></div>`;
+  document.querySelectorAll('#listenArea [data-p]').forEach(b=>b.onclick=()=>passiveStart(b.dataset.p));
+}
+function passiveStart(kind){
+  const pool=doneBolums();
+  let list=[];
+  if(kind!=='s')list=list.concat(allVocab(pool).map(({w})=>({ru:w[0],tr:w[2]})));
+  if(kind!=='v')list=list.concat(allSent(pool).map(({x})=>({ru:x[0],tr:x[2]})));
+  PASV={on:true,i:0,list:shuffle(list),timer:null};
+  if(!PASV.list.length){$('pvArea').innerHTML='<p class="muted">Malzeme yok.</p>';return}
+  drawPassive();playPassive();
+}
+function drawPassive(){
+  const it=PASV.list[PASV.i];if(!it)return;
+  $('pvArea').innerHTML=`<div style="text-align:center">
+    <div class="tag">${PASV.i+1}/${PASV.list.length}</div>
+    <div class="bigru" style="font-size:1.3rem;padding:10px">${it.ru}</div>
+    <div class="muted" style="font-size:.9rem">${it.tr}</div>
+    <div class="row" style="justify-content:center;margin-top:14px">
+      <button class="btn" onclick="passivePrev()">⏮</button>
+      <button class="btn gold" id="pvPlay" onclick="passiveToggle()">${PASV.on?'⏸ Durdur':'▶ Devam'}</button>
+      <button class="btn" onclick="passiveNext()">⏭</button>
+    </div>
+    <p class="muted" style="font-size:.74rem;margin-top:10px">Kayıt tutulmaz — bu dinleme hedefine sayılır, kart kutularını değiştirmez.</p></div>`;
+}
+function playPassive(){
+  if(!PASV.on)return;
+  const it=PASV.list[PASV.i];
+  if(!it){PASV.on=false;$('pvArea').innerHTML='<div style="text-align:center">✅ Liste bitti!</div>';S.daily.listen++;save();return}
+  drawPassive();
+  if(!('speechSynthesis' in window))return;
+  speechSynthesis.cancel();
+  const rate=$('pvSlow')&&$('pvSlow').checked?0.65:0.85;
+  const u=new SpeechSynthesisUtterance(it.ru);u.lang='ru-RU';if(VOICES[0])u.voice=VOICES[0];u.rate=rate;
+  u.onend=()=>{
+    if(!PASV.on)return;
+    const wantTr=$('pvTr')&&$('pvTr').checked;
+    const after=()=>{PASV.timer=setTimeout(()=>{if(!PASV.on)return;PASV.i++;if(PASV.i%10===0){S.daily.listen=Math.max(S.daily.listen,1);save()}playPassive()},700)};
+    if(wantTr){
+      const t=new SpeechSynthesisUtterance(it.tr);t.lang='tr-TR';t.rate=0.95;
+      t.onend=after;t.onerror=after;
+      setTimeout(()=>{if(PASV.on)speechSynthesis.speak(t);else after()},600);
+    }else after();
+  };
+  u.onerror=()=>{if(PASV.on){PASV.i++;playPassive()}};
+  speechSynthesis.speak(u);
+}
+window.passiveToggle=function(){
+  PASV.on=!PASV.on;
+  if(PASV.on)playPassive();
+  else{speechSynthesis.cancel();clearTimeout(PASV.timer);drawPassive()}
+};
+window.passiveNext=function(){clearTimeout(PASV.timer);speechSynthesis.cancel();PASV.i++;if(PASV.i>=PASV.list.length)PASV.i=0;if(PASV.on)playPassive();else drawPassive()};
+window.passivePrev=function(){clearTimeout(PASV.timer);speechSynthesis.cancel();PASV.i=Math.max(0,PASV.i-1);if(PASV.on)playPassive();else drawPassive()};
+/* başka sayfaya geçince sustur */
+function stopPassive(){PASV.on=false;clearTimeout(PASV.timer);try{speechSynthesis.cancel()}catch(e){}}
+
 /* ==================== KİRİL YAZMA ==================== */
 const KB=[['й','ц','у','к','е','н','г','ш','щ','з','х','ъ'],
           ['ф','ы','в','а','п','р','о','л','д','ж','э'],
@@ -1662,6 +1869,8 @@ function renderStats(){
   const pool=allVocab(doneBolums());
   const weak=pool.filter(({w})=>{const b=S.boxes[w[0]];return !b||b.box<=2});
   const mastered=pool.filter(({w})=>{const b=S.boxes[w[0]];return b&&b.box>=5});
+  const learned=pool.filter(({w})=>isLearned(w[0]));
+  const boxDist=[1,2,3,4,5,6,7].map(n=>pool.filter(({w})=>((S.boxes[w[0]]||{box:1}).box)===n).length);
   const doneB=doneBolums().length,totalB=40;
   const maxSec=Math.max(goalSec(),...last7.map(d=>d.sec));
   const dayName=d=>['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'][new Date(d).getDay()];
@@ -1671,6 +1880,7 @@ function renderStats(){
     <div class="stat"><b>${totalMin}</b><span>toplam dakika</span></div>
     <div class="stat"><b>${totalCards}</b><span>kart tekrarı</span></div>
     <div class="stat"><b>${totalPod}</b><span>dk dinleme</span></div>
+    <div class="stat" style="grid-column:span 2;background:rgba(78,155,94,.12);border-color:var(--ok)"><b style="color:var(--ok)">${learned.length}</b><span>🎓 öğrenildi (3 ay uyuyor)</span></div>
   </div>`;
 
   h+=`<div class="card"><b>Son 7 Gün</b><div class="bars">`;
@@ -1686,7 +1896,12 @@ function renderStats(){
     <div class="row"><span class="grow muted">🟢 Sağlamlaşan (kutu 5-6)</span><b style="color:var(--ok)">${mastered.length}</b></div>
     <div class="row"><span class="grow muted">🔴 Zayıf (kutu 1-2)</span><b style="color:var(--bad)">${weak.length}</b></div>
     <div class="row"><span class="grow muted">Tamamlanan bölüm</span><b>${doneB}/${totalB}</b></div>
-    <div class="prog"><i style="width:${doneB/totalB*100}%"></i></div></div>`;
+    <div class="prog"><i style="width:${doneB/totalB*100}%"></i></div>
+    <div style="margin-top:12px"><span class="muted" style="font-size:.78rem">Kutu dağılımı (1 = yeni · 7 = öğrenildi)</span>
+      <div class="bars" style="height:68px">${boxDist.map((n,k)=>{
+        const mx=Math.max(1,...boxDist);
+        return `<div class="bcol"><div class="bar ${k>=4?'':'z'}" style="height:${Math.max(3,n/mx*100)}%;${k===6?'background:var(--ok)':''}" title="${n} kelime"></div><div class="bl">${k+1}</div></div>`}).join('')}</div>
+    </div></div>`;
 
   if(weak.length){
     h+=`<div class="card"><b>En Zayıf 8 Kelime</b><div style="margin-top:6px">`;
@@ -1707,6 +1922,22 @@ function renderStats(){
   else [...S.notes].reverse().forEach((n,idx)=>{
     h+=`<div class="noteit"><div class="nd">${n.d} <span style="float:right;cursor:pointer" onclick="delNote(${S.notes.length-1-idx})">✕</span></div>${n.t}</div>`});
   h+=`</div></div>`;
+
+  /* rozetler */
+  h+=`<div class="card"><b>🏅 Rozetler <span class="muted" style="font-weight:400;font-size:.8rem">(${(S.badges||[]).length}/${BADGES.length})</span></b>
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px;margin-top:10px">`;
+  BADGES.forEach(b=>{const got=(S.badges||[]).includes(b.id);
+    h+=`<div style="text-align:center;padding:8px 4px;border-radius:12px;background:${got?'rgba(210,166,75,.14)':'var(--panel2)'};border:1px solid ${got?'var(--brass)':'var(--line)'};opacity:${got?1:.42}">
+      <div style="font-size:1.5rem">${b.ic}</div><div style="font-size:.66rem;line-height:1.25;margin-top:3px">${b.t}</div></div>`});
+  h+=`</div></div>`;
+
+  /* yedekleme */
+  h+=`<div class="card"><b>💾 Yedekleme</b>
+    <p class="muted" style="font-size:.8rem;margin:4px 0 10px">Yeni sürüme geçmeden önce yedek al. Dosya indirilir <b>ve</b> panoya kopyalanır.</p>
+    <div class="row"><button class="btn gold grow" onclick="exportData()">⬇ Yedek Al</button>
+    <button class="btn grow" onclick="importData()">⬆ Yedek Yükle</button></div>
+    <p class="muted" style="font-size:.74rem;margin-top:8px">Uygulama ayrıca her açılışta son 2 sağlam kaydı otomatik yedekler.</p></div>`;
+
   $('statsArea').innerHTML=h;
 }
 window.addNote=function(){
